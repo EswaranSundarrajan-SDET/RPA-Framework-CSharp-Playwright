@@ -1,0 +1,5 @@
+[
+  { "reference": "DEMO-001", "policy": "DEMO-POLICY", "amount": 125.50 },
+  { "reference": "DEMO-002", "policy": "DEMO-POLICY", "amount": 250.00 },
+  { "reference": "DEMO-003", "policy": "DEMO-POLICY", "amount": 499.99 }
+]

@@ -1,0 +1,25 @@
+name: RPA acceptance
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build src/Rpa.Bot && dotnet build src/Rpa.Demo
+      - run: pwsh src/Rpa.Bot/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+      - run: bash scripts/acceptance.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rpa-acceptance-reports
+          path: reports/
+          if-no-files-found: warn
