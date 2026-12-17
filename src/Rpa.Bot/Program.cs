@@ -1,11 +1,12 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Playwright;
 using Rpa.Bot.Core;
 using Rpa.Bot.Workflows;
+using Rpa.Framework.Execution;
 
 try
 {
+    var started = DateTimeOffset.UtcNow;
     if (args.Length > 1 || (args.Length == 1 && args[0] != "--execute"))
         throw new ArgumentException("Usage: Rpa.Bot [--execute]");
     var execute = args.Length == 1;
@@ -13,12 +14,10 @@ try
     var input = Environment.GetEnvironmentVariable("RPA_INPUT") ?? "data/claims.json";
     var state = Environment.GetEnvironmentVariable("RPA_STATE") ?? "state";
     var output = Path.Combine(Environment.GetEnvironmentVariable("RPA_REPORTS") ?? "reports", Guid.NewGuid().ToString("N"));
-    var claims = JsonSerializer.Deserialize<Claim[]>(await File.ReadAllTextAsync(input), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new ArgumentException("Invalid input");
-    if (claims.Length is < 1 or > 1000 || claims.Any(c => c is null || !c.IsValid()) || claims.Select(c => c.Reference).Distinct(StringComparer.Ordinal).Count() != claims.Length)
-        throw new ArgumentException("Invalid, empty, excessive or duplicate synthetic records");
+    var claims = await InputReader.ReadAsync(input);
     if (!execute)
     {
-        Report.Save(output, claims.Select(c => new Outcome(c.Reference, "DryRun", "Validated; no browser or transaction")).ToArray());
+        Report.Save(output, claims.Select(c => new Outcome(c.Reference, "DryRun", "Validated; no browser or transaction")).ToArray(), started);
         Console.WriteLine($"Dry run: {claims.Length} records; report: {output}");
         return 0;
     }
@@ -29,13 +28,13 @@ try
     using var playwright = await Playwright.CreateAsync();
     await using var browser = await playwright.Chromium.LaunchAsync(new() { Headless = settings.Headless });
     var workflow = new ClaimWorkflow(browser, settings, new Journal(state));
-    var results = new ConcurrentBag<Outcome>();
-    await Parallel.ForEachAsync(claims, new ParallelOptions { MaxDegreeOfParallelism = settings.Workers }, async (claim, _) => {
-        var result = cancellation.IsCancellationRequested ? new Outcome(claim.Reference, "Skipped", "Cancellation requested") : await workflow.RunAsync(claim, cancellation.Token);
-        results.Add(result);
-        Console.WriteLine(JsonSerializer.Serialize(result));
-    });
-    Report.Save(output, results.OrderBy(x => x.Reference, StringComparer.Ordinal).ToArray());
+    var results = await BatchRunner.RunAsync<Claim,Outcome>(claims, settings.Workers,
+        async (claim, ct) => {
+            var result = await workflow.RunAsync(claim, ct);
+            Console.WriteLine(JsonSerializer.Serialize(result));
+            return result;
+        }, claim => new Outcome(claim.Reference, "Skipped", "Cancellation requested"), cancellation.Token);
+    Report.Save(output, results, started);
     Console.WriteLine($"Report: {output}");
     return results.Any(x => x.Status is not ("Registered" or "AlreadyRegistered")) ? 1 : 0;
 }
