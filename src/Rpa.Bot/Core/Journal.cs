@@ -1,22 +1,23 @@
 using System.Text.Json;
+using Rpa.Framework.Storage;
 namespace Rpa.Bot.Core;
-
-// One process per state directory. Persist intent before submitting a write.
 public sealed class Journal(string folder)
 {
     public sealed record Entry(string Fingerprint, string State);
     private string PathFor(Claim claim) => Path.Combine(folder, claim.Reference + ".json");
-    public Entry? Read(Claim claim) => File.Exists(PathFor(claim))
-        ? JsonSerializer.Deserialize<Entry>(File.ReadAllText(PathFor(claim))) ?? throw new IOException("Invalid state") : null;
-    public void Write(Claim claim, string state)
+    public Entry? Read(Claim claim)
     {
         var path = PathFor(claim);
-        var temp = path + ".tmp";
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            JsonSerializer.Serialize(stream, new Entry(claim.Fingerprint(), state));
-            stream.Flush(true);
-        }
-        File.Move(temp, path, true);
+        if (!File.Exists(path)) return null;
+        var entry = JsonSerializer.Deserialize<Entry>(File.ReadAllText(path)) ?? throw new IOException("Invalid state");
+        if (entry.State is not ("Pending" or "Complete") || entry.Fingerprint is null ||
+            entry.Fingerprint.Length != 64 || !entry.Fingerprint.All(Uri.IsHexDigit))
+            throw new IOException("Invalid state");
+        return entry;
+    }
+    public void Write(Claim claim, string state)
+    {
+        if (state is not ("Pending" or "Complete")) throw new ArgumentException("Invalid state");
+        AtomicFile.Write(PathFor(claim), stream => JsonSerializer.Serialize(stream, new Entry(claim.Fingerprint(), state)));
     }
 }

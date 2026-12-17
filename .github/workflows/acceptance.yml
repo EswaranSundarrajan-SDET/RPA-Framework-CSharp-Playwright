@@ -14,7 +14,22 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet build src/Rpa.Bot && dotnet build src/Rpa.Demo
+      - run: dotnet build src/Rpa.Bot && dotnet build src/Rpa.Demo && dotnet build tests/Rpa.Checks
+      - run: dotnet run --no-build --project tests/Rpa.Checks
+      - name: Dependency vulnerability audit
+        run: |
+          mkdir -p reports
+          dotnet list src/Rpa.Bot package --vulnerable --include-transitive --format json > reports/dependency-audit.json
+          python3 - <<'PY'
+          import json
+          data=json.load(open('reports/dependency-audit.json'))
+          assert data.get('projects'), 'Missing audit projects'
+          assert not data.get('problems'), data.get('problems')
+          for project in data['projects']:
+              for framework in project.get('frameworks',[]):
+                  for package in framework.get('topLevelPackages',[])+framework.get('transitivePackages',[]):
+                      assert not package.get('vulnerabilities'), package
+          PY
       - run: pwsh src/Rpa.Bot/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
       - run: bash scripts/acceptance.sh
       - uses: actions/upload-artifact@v4

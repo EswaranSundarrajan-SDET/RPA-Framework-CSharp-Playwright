@@ -2,6 +2,7 @@
 **/obj/
 reports/
 state/
+demo-state/
 .env
 *.user
 *.log
